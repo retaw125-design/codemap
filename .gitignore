@@ -23,3 +23,6 @@ coverage/
 .DS_Store
 .idea/
 .vscode/
+
+# 로컬 데이터 (분석 결과와 풀이 기록)
+backend/data/

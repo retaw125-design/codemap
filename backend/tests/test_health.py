@@ -25,11 +25,7 @@ def test_health_503_when_database_down(
     assert body["request_id"] == res.headers["x-request-id"]
 
 
-def test_app_starts_without_database_url_and_reports_unavailable() -> None:
-    """DATABASE_URL이 없어도 앱은 뜨고, /health가 503으로 알려준다 (실제 lifespan 사용)."""
-    app = create_app(Settings(_env_file=None, app_env="production"))
-    with TestClient(app, raise_server_exceptions=False) as client:
-        res = client.get("/health")
-    assert res.status_code == 503
-    assert res.json()["code"] == "DATABASE_UNAVAILABLE"
-    assert "detail" not in res.json()
+def test_health_checks_the_real_database_file() -> None:
+    """실제 lifespan: 시작하면 DB 파일이 만들어지고 /health가 정상이다."""
+    with TestClient(create_app(Settings(_env_file=None))) as client:
+        assert client.get("/health").json() == {"status": "ok", "database": "ok"}

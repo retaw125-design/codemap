@@ -1,4 +1,6 @@
+import os
 from collections.abc import Callable, Iterator
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
@@ -8,14 +10,29 @@ from app.config import Settings
 from app.domain.errors import AppError
 from app.main import create_app
 
-ENV_VARS = ("APP_ENV", "DATABASE_URL", "PAGES_PROJECT_NAME")
+ENV_VARS = (
+    "APP_ENV",
+    "DATABASE_PATH",
+    "FRONTEND_DIST",
+    "GITHUB_TOKEN",
+    "OPENAI_API_KEY",
+    "OPENAI_MODEL",
+    "PAGES_PROJECT_NAME",
+)
+
+
+# 셸에 진짜 키가 있어도 테스트가 OpenAI나 GitHub를 부르지 않게, 어떤 픽스처보다 먼저 지운다.
+for _name in ENV_VARS:
+    os.environ.pop(_name, None)
 
 
 @pytest.fixture(autouse=True)
-def _clean_env(monkeypatch: pytest.MonkeyPatch) -> None:
+def _clean_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     """개발자 컴퓨터의 환경변수나 .env가 테스트 결과를 바꾸지 않게 한다."""
     for name in ENV_VARS:
         monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("DATABASE_PATH", str(tmp_path / "codemap.db"))
+    monkeypatch.setenv("FRONTEND_DIST", str(tmp_path / "no-dist"))
 
 
 async def _database_ok() -> None:

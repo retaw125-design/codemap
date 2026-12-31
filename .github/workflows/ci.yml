@@ -105,29 +105,3 @@ jobs:
           sudo install gitleaks /usr/local/bin/gitleaks
       - name: 전체 이력 검사
         run: gitleaks git --redact --verbose .
-
-  docker:
-    name: 백엔드 Docker 이미지 빌드
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-      - name: 이미지 빌드 (push 없음)
-        run: docker build --tag codemap-backend:ci backend
-      - name: 컨테이너가 뜨고 DB 없이 /health가 503을 주는지 확인
-        run: |
-          docker run --detach --name backend --publish 8000:8000 \
-            --env APP_ENV=production codemap-backend:ci
-          for _ in $(seq 1 30); do
-            status=$(curl -s -o body.json -w '%{http_code}' http://localhost:8000/health || true)
-            if [ "$status" != "000" ]; then break; fi
-            sleep 1
-          done
-          echo "status=${status}"
-          docker logs backend
-          if [ "$status" = "000" ]; then echo "::error::컨테이너가 30초 안에 응답하지 않았습니다."; exit 1; fi
-          cat body.json; echo
-          test "$status" = "503"
-          # 운영 모드에서는 detail이 응답에 나가면 안 된다.
-          python3 -c "import json; b = json.load(open('body.json')); assert b['code'] == 'DATABASE_UNAVAILABLE', b; assert 'detail' not in b, b"
-      - if: always()
-        run: docker rm --force backend || true

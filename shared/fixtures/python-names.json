@@ -1,0 +1,59 @@
+{
+  "description": "이름 해석의 까다로운 경우: src 구조, 별칭, 전부 가져오기, 중첩 함수, super, 타입 표기, 표준 라이브러리와 같은 파일 이름, 재귀, 한글",
+  "files": {
+    "src/pkg/__init__.py": "from .shapes import *\n",
+    "src/pkg/shapes.py": "class Shape:\n    def area(self):\n        return 0\n\n\nclass Square(Shape):\n    def area(self):\n        return super().area()\n\n\ndef _hidden():\n    pass\n",
+    "src/pkg/logging.py": "def info():\n    pass\n",
+    "src/pkg/use.py": "import logging\nimport pkg.shapes\nimport pkg.shapes as sh\nfrom typing import Annotated, Optional\n\n\ndef 넓이(a: \"sh.Square\", b: Optional[sh.Square], c: sh.Shape | None = None):\n    logging.info(\"x\")\n    pkg.shapes.Shape()\n    return a.area(), b.area(), c.area()\n\n\ndef outer(n):\n    def inner():\n        return outer(n - 1)\n\n    s = sh.Square()\n    s.area()\n    unknown()\n    return inner()\n",
+    "tests/test_shapes.py": "from pkg import Square\nfrom pkg.missing import nope\nimport yaml.nodes\n\n\ndef test_area():\n    square: Square = make()\n    assert square.area() == 0\n    yaml.nodes.Node()\n"
+  },
+  "nodes": {
+    "src/pkg/shapes.py::Shape": "class",
+    "src/pkg/shapes.py::Shape.area": "method",
+    "src/pkg/shapes.py::Square": "class",
+    "src/pkg/shapes.py::Square.area": "method",
+    "src/pkg/shapes.py::_hidden": "function",
+    "src/pkg/logging.py::info": "function",
+    "src/pkg/use.py::넓이": "function",
+    "src/pkg/use.py::outer": "function",
+    "src/pkg/use.py::outer.inner": "function",
+    "tests/test_shapes.py::test_area": "function"
+  },
+  "edges": [
+    "src/pkg/__init__.py -import-> src/pkg/shapes.py",
+    "src/pkg/shapes.py::Square -inherit-> src/pkg/shapes.py::Shape",
+    "src/pkg/shapes.py::Square.area -call?-> src/pkg/shapes.py::Shape.area",
+    "src/pkg/use.py -import-> external::logging",
+    "src/pkg/use.py -import-> external::typing",
+    "src/pkg/use.py -import-> src/pkg/shapes.py",
+    "src/pkg/use.py::넓이 -call-> external::logging",
+    "src/pkg/use.py::넓이 -call-> src/pkg/shapes.py::Shape",
+    "src/pkg/use.py::넓이 -call?-> src/pkg/shapes.py::Square.area",
+    "src/pkg/use.py::넓이 -call?-> src/pkg/shapes.py::Shape.area",
+    "src/pkg/use.py::outer -call-> src/pkg/shapes.py::Square",
+    "src/pkg/use.py::outer -call?-> src/pkg/shapes.py::Square.area",
+    "src/pkg/use.py::outer -call-> src/pkg/use.py::outer.inner",
+    "src/pkg/use.py::outer.inner -call-> src/pkg/use.py::outer",
+    "tests/test_shapes.py -import-> src/pkg/shapes.py::Square",
+    "tests/test_shapes.py -import-> external::pkg",
+    "tests/test_shapes.py -import-> external::yaml",
+    "tests/test_shapes.py::test_area -call-> external::yaml",
+    "tests/test_shapes.py::test_area -call?-> src/pkg/shapes.py::Square.area"
+  ],
+  "impacts": [
+    {
+      "changed": ["src/pkg/shapes.py::Shape"],
+      "levels": {
+        "src/pkg/shapes.py::Shape": 0,
+        "src/pkg/shapes.py::Shape.area": 0,
+        "src/pkg/shapes.py::Square": 1,
+        "src/pkg/shapes.py::Square.area": 1,
+        "src/pkg/use.py::넓이": 1,
+        "src/pkg/use.py::outer": 2,
+        "tests/test_shapes.py": 2,
+        "tests/test_shapes.py::test_area": 2,
+        "src/pkg/use.py::outer.inner": 3
+      }
+    }
+  ]
+}

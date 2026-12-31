@@ -1,0 +1,81 @@
+{
+  "description": "FastAPI 앱의 기본 모양: 라우터 → 서비스 → 저장소, 상대 import, Depends, 상속, 다시 내보내기",
+  "files": {
+    "backend/app/__init__.py": "",
+    "backend/app/main.py": "from fastapi import FastAPI\n\nfrom app.routers import feed\n\napp = FastAPI()\napp.include_router(feed.router)\n",
+    "backend/app/routers/__init__.py": "",
+    "backend/app/routers/feed.py": "from fastapi import APIRouter, Depends\n\nfrom app.services import FeedService\nfrom app.deps import get_service\n\nrouter = APIRouter()\n\n\n@router.get(\"/feed\")\ndef read_feed(service: FeedService = Depends(get_service)):\n    return service.recommend(1)\n",
+    "backend/app/deps.py": "from .repositories.feed_repo import FeedRepository\nfrom .services import FeedService as Service\n\n\ndef get_service() -> Service:\n    return Service(FeedRepository())\n",
+    "backend/app/services/__init__.py": "from .feed_service import FeedService\n",
+    "backend/app/services/feed_service.py": "import logging\n\nfrom app.repositories.feed_repo import FeedRepository\n\n\ndef rank(items):\n    return sorted(items)\n\n\nclass FeedService:\n    def __init__(self, repo: FeedRepository):\n        self.repo = repo\n\n    def recommend(self, user_id):\n        logging.info(\"recommend\")\n        return self._pick(rank(self.repo.find(user_id)))\n\n    def _pick(self, items):\n        return items[:10]\n",
+    "backend/app/repositories/base.py": "class BaseRepository:\n    def find(self, key):\n        return []\n",
+    "backend/app/repositories/feed_repo.py": "from app.repositories import base\n\n\nclass FeedRepository(base.BaseRepository):\n    pass\n"
+  },
+  "nodes": {
+    "backend/app/routers/feed.py::read_feed": "function",
+    "backend/app/deps.py::get_service": "function",
+    "backend/app/services/feed_service.py::rank": "function",
+    "backend/app/services/feed_service.py::FeedService": "class",
+    "backend/app/services/feed_service.py::FeedService.__init__": "method",
+    "backend/app/services/feed_service.py::FeedService.recommend": "method",
+    "backend/app/services/feed_service.py::FeedService._pick": "method",
+    "backend/app/repositories/base.py::BaseRepository": "class",
+    "backend/app/repositories/base.py::BaseRepository.find": "method",
+    "backend/app/repositories/feed_repo.py::FeedRepository": "class"
+  },
+  "edges": [
+    "backend/app/main.py -import-> external::fastapi",
+    "backend/app/main.py -call-> external::fastapi",
+    "backend/app/main.py -import-> backend/app/routers/feed.py",
+    "backend/app/routers/feed.py -import-> external::fastapi",
+    "backend/app/routers/feed.py -call-> external::fastapi",
+    "backend/app/routers/feed.py -import-> backend/app/services/feed_service.py::FeedService",
+    "backend/app/routers/feed.py -import-> backend/app/deps.py::get_service",
+    "backend/app/routers/feed.py::read_feed -call-> external::fastapi",
+    "backend/app/routers/feed.py::read_feed -call-> backend/app/deps.py::get_service",
+    "backend/app/routers/feed.py::read_feed -call?-> backend/app/services/feed_service.py::FeedService.recommend",
+    "backend/app/deps.py -import-> backend/app/repositories/feed_repo.py::FeedRepository",
+    "backend/app/deps.py -import-> backend/app/services/feed_service.py::FeedService",
+    "backend/app/deps.py::get_service -call-> backend/app/repositories/feed_repo.py::FeedRepository",
+    "backend/app/deps.py::get_service -call-> backend/app/services/feed_service.py::FeedService",
+    "backend/app/services/__init__.py -import-> backend/app/services/feed_service.py::FeedService",
+    "backend/app/services/feed_service.py -import-> external::logging",
+    "backend/app/services/feed_service.py -import-> backend/app/repositories/feed_repo.py::FeedRepository",
+    "backend/app/services/feed_service.py::FeedService.recommend -call-> external::logging",
+    "backend/app/services/feed_service.py::FeedService.recommend -call-> backend/app/services/feed_service.py::FeedService._pick",
+    "backend/app/services/feed_service.py::FeedService.recommend -call-> backend/app/services/feed_service.py::rank",
+    "backend/app/services/feed_service.py::FeedService.recommend -call?-> backend/app/repositories/base.py::BaseRepository.find",
+    "backend/app/repositories/feed_repo.py -import-> backend/app/repositories/base.py",
+    "backend/app/repositories/feed_repo.py::FeedRepository -inherit-> backend/app/repositories/base.py::BaseRepository"
+  ],
+  "impacts": [
+    {
+      "changed": ["backend/app/repositories/base.py::BaseRepository.find"],
+      "levels": {
+        "backend/app/repositories/base.py::BaseRepository.find": 0,
+        "backend/app/services/feed_service.py::FeedService.recommend": 1,
+        "backend/app/routers/feed.py::read_feed": 2
+      }
+    },
+    {
+      "changed": ["backend/app/services/feed_service.py::FeedService.__init__"],
+      "levels": {
+        "backend/app/services/feed_service.py::FeedService.__init__": 0,
+        "backend/app/services/feed_service.py::FeedService": 0,
+        "backend/app/deps.py::get_service": 1,
+        "backend/app/deps.py": 1,
+        "backend/app/services/__init__.py": 1,
+        "backend/app/routers/feed.py": 1,
+        "backend/app/routers/feed.py::read_feed": 2
+      }
+    },
+    {
+      "changed": ["backend/app/routers/feed.py"],
+      "levels": {
+        "backend/app/routers/feed.py": 0,
+        "backend/app/routers/feed.py::read_feed": 0,
+        "backend/app/main.py": 1
+      }
+    }
+  ]
+}
