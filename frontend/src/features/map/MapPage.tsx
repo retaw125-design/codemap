@@ -1,4 +1,3 @@
-import ELK from 'elkjs/lib/elk.bundled.js'
 import { useEffect, useState } from 'react'
 import type { Graph } from '../../analysis/types'
 import {
@@ -8,7 +7,6 @@ import {
   type Analysis,
   type ApiError,
 } from '../../api/client'
-import { layoutMap, type MapLayout } from '../../render/layout'
 import { navigate } from '../../router'
 import { ErrorNote } from '../../ui/ErrorNote'
 import { Header } from '../../ui/Header'
@@ -16,11 +14,9 @@ import { Workspace } from './Workspace'
 
 const POLL_MS = 1000
 
-type Ready = { graph: Graph; layout: MapLayout }
-
 export default function MapPage({ analysisId }: { analysisId: number }) {
   const [analysis, setAnalysis] = useState<Analysis>()
-  const [ready, setReady] = useState<Ready>()
+  const [graph, setGraph] = useState<Graph>()
   const [error, setError] = useState<ApiError>()
   const [round, setRound] = useState(0)
 
@@ -40,11 +36,10 @@ export default function MapPage({ analysisId }: { analysisId: number }) {
           timer = window.setTimeout(() => void load(), POLL_MS)
         } else if (next.status === 'done') {
           // 생성된 응답 타입은 span을 number[]로 넓혀 준다.
-          const graph = (await unwrap(
+          const loaded = (await unwrap(
             api.GET('/api/analyses/{analysis_id}/graph', { params }),
           )) as Graph
-          const layout = await layoutMap(graph, new ELK())
-          if (!stopped) setReady({ graph, layout })
+          if (!stopped) setGraph(loaded)
         }
       } catch (reason) {
         if (!stopped) setError(toApiError(reason))
@@ -84,11 +79,11 @@ export default function MapPage({ analysisId }: { analysisId: number }) {
     </h1>
   )
 
-  if (ready) {
+  if (graph) {
     return (
       <div className="flex h-full flex-col">
         <Header>{title}</Header>
-        <Workspace analysisId={analysisId} {...ready} />
+        <Workspace analysisId={analysisId} graph={graph} />
       </div>
     )
   }

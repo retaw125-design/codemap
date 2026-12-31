@@ -17,7 +17,6 @@
     "gen:api:types": "openapi-typescript src/api/openapi.json -o src/api/generated/schema.d.ts"
   },
   "dependencies": {
-    "elkjs": "^0.12.2",
     "monaco-editor": "^0.58.0",
     "openapi-fetch": "^0.17.0",
     "react": "^19.2.8",

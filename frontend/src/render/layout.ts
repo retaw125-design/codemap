@@ -1,20 +1,29 @@
-import type { ELK as ElkType, ElkNode } from 'elkjs/lib/elk-api'
-import { EXTERNAL, type Graph, type GraphNode } from '../analysis/types'
+import type { Graph, GraphNode } from '../analysis/types'
+import { EXTERNAL, fileOf } from '../analysis/types'
 import { FLOORS, type Floor } from '../ui/labels'
 
 // 지도 좌표: 화면과 같은 방향이고, 바닥의 뒤쪽일수록 오른쪽으로 밀려 비스듬해 보인다.
+// 전체 보기에서도 글자가 읽히도록 폴더는 카드로 접어 두고, 연 폴더 하나만 파일 건물로 펼친다.
 
 export const DEPTH = 7 // 건물 옆면과 지붕의 깊이
-export const ROW = 9 // 창문 한 줄의 높이
-export const SIGN = 15 // 파일 이름이 들어가는 간판 높이
-const WALL_WIDTH = 112
-const BOOK_HEIGHT = 16
-const MAX_ROWS = 18
-// 가장 높은 건물이 옆 구역으로 넘어가지 않을 만큼만 기울인다 (여백 26 > 높이 180 × 기울기).
-const SHEAR = 0.12
-const FLOOR_GAP = 34
-const FLOOR_THICKNESS = 7
-export const NAME_WIDTH = 185 // 층 이름이 들어가는 왼쪽 여백
+export const ROW = 15 // 창문 한 줄의 높이
+export const SIGN = 22 // 파일 이름이 들어가는 간판 높이
+export const NAME_WIDTH = 124 // 층 이름이 들어가는 왼쪽 여백
+export const OPEN_TITLE = 30 // 펼친 폴더의 이름이 들어가는 높이
+const WALL_WIDTH = 156
+const BOOK_HEIGHT = 24
+const MAX_ROWS = 12
+const CARD_WIDTH = 188
+const CARD_HEIGHT = 44
+const GAP = 14
+const PAD = 12
+const FLOOR_GAP = 16
+const FLOOR_THICKNESS = 6
+const MAX_SLANT = 40
+// 한 층의 카드가 이보다 많으면 깊은 폴더부터 상위 폴더에 합친다.
+const MAX_FOLDERS = 6
+// 파일이 이 정도로 적으면 접지 않아도 읽힌다.
+const FEW_FILES = 12
 
 /** 벽에 난 창문 하나: 함수·클래스·메서드 */
 export type Cell = {
@@ -26,23 +35,16 @@ export type Cell = {
   height: number
 }
 
-export type Building = {
-  id: string
-  floor: Floor
-  x: number
-  y: number
-  width: number
-  height: number
-  cells: Cell[]
-  hidden: number
-}
+type Box = { id: string; x: number; y: number; width: number; height: number }
 
-export type District = {
-  name: string
-  points: string
-  x: number
-  y: number
-  width: number
+export type Building = Box & { floor: Floor; cells: Cell[]; hidden: number }
+
+/** 접혀 있으면 카드, 열려 있으면 건물들이 선 구역 */
+export type Folder = Box & {
+  floor: Floor
+  path: string
+  files: string[]
+  open: boolean
 }
 
 export type FloorPlate = {
@@ -51,14 +53,18 @@ export type FloorPlate = {
   height: number
   top: string
   edge: string
-  districts: District[]
 }
 
 export type MapLayout = {
   width: number
   height: number
   floors: FloorPlate[]
+  folders: Folder[]
   buildings: Map<string, Building>
+  /** 파일(라이브러리)이 지금 지도에서 보이는 자리: 펼쳤으면 건물, 접었으면 폴더 카드 */
+  homes: Map<string, Box>
+  /** 카드를 열고 닫을 수 있는지. 작은 저장소는 처음부터 모두 펼쳐 둔다. */
+  foldable: boolean
 }
 
 /** 정의들을 벽의 창문으로 늘어놓는다. 클래스는 칸이 나뉜 상자, 메서드는 그 안의 칸이다. */
@@ -128,148 +134,196 @@ export function membersByFile(graph: Graph): Map<string, GraphNode[]> {
   return files
 }
 
-type Elk = Pick<ElkType, 'layout'>
+/** 파일을 폴더별로 묶는다. 폴더가 너무 많으면 깊고 작은 것부터 상위 폴더에 합친다. */
+export function groupFolders(files: string[]): Map<string, string[]> {
+  const groups = new Map<string, string[]>()
+  const add = (folder: string, list: string[]) =>
+    groups.set(folder, [...(groups.get(folder) ?? []), ...list])
+  const parent = (path: string) =>
+    path.slice(0, Math.max(path.lastIndexOf('/'), 0))
+  const depth = (path: string) => path.split('/').length
 
-export async function layoutMap(graph: Graph, elk: Elk): Promise<MapLayout> {
+  const byFolder = new Map<string, string[]>()
+  for (const file of files) {
+    const folder = parent(file)
+    const list = byFolder.get(folder)
+    if (list) list.push(file)
+    else byFolder.set(folder, [file])
+  }
+  for (const [folder, list] of byFolder) add(folder, list)
+
+  while (groups.size > MAX_FOLDERS) {
+    const [folder, list] = [...groups].sort(
+      (a, b) => depth(b[0]) - depth(a[0]) || a[1].length - b[1].length,
+    )[0]!
+    if (!folder.includes('/')) break
+    groups.delete(folder)
+    add(parent(folder), list)
+  }
+  return new Map([...groups].sort(([a], [b]) => a.localeCompare(b)))
+}
+
+export function layoutMap(
+  graph: Graph,
+  openId: string | null,
+  columns: number,
+): MapLayout {
   const members = membersByFile(graph)
-  const floors = new Map<Floor, Map<string, Building[]>>()
+  const filesByFloor = new Map<Floor, string[]>()
   for (const node of graph.nodes) {
-    const isBook = node.kind === 'external'
-    if (!isBook && node.kind !== 'module') continue
-    const floor: Floor = isBook ? 'external' : node.layer
-    const folder = isBook ? '' : node.id.slice(0, node.id.lastIndexOf('/') + 1)
-    const { cells, rows, hidden } = arrange(members.get(node.id) ?? [])
-    const districts = floors.get(floor) ?? new Map<string, Building[]>()
-    floors.set(floor, districts)
-    districts.set(folder, [
-      ...(districts.get(folder) ?? []),
-      {
-        id: node.id,
-        floor,
-        x: 0,
-        y: 0,
-        width: isBook
-          ? 22 + node.id.slice(EXTERNAL.length).length * 5.6
-          : WALL_WIDTH,
-        height: isBook
-          ? BOOK_HEIGHT
-          : SIGN + rows * ROW + (rows ? 3 : 0) + (hidden ? ROW : 0),
-        cells,
-        hidden,
-      },
-    ])
+    if (node.kind !== 'external' && node.kind !== 'module') continue
+    const floor: Floor = node.kind === 'external' ? 'external' : node.layer
+    const list = filesByFloor.get(floor)
+    if (list) list.push(node.id)
+    else filesByFloor.set(floor, [node.id])
   }
+  const count = graph.nodes.filter((node) => node.kind === 'module').length
+  const foldable = count > FEW_FILES
 
-  const all = [...floors.values()].flatMap((d) => [...d.values()].flat())
-  const area = all.reduce((sum, b) => sum + (b.width + 24) * (b.height + 30), 0)
-  const target = Math.min(Math.max(Math.sqrt(area * 0.8), 520), 3200)
-
-  const plans: { id: Floor; plan: ElkNode; buildings: Building[] }[] = []
-  for (const { id } of FLOORS) {
-    const districts = floors.get(id)
-    if (!districts) continue
-    const buildings = [...districts.values()].flat()
-    const floorArea = buildings.reduce(
-      (sum, b) => sum + (b.width + 24) * (b.height + 30),
-      0,
-    )
-    const plan = await elk.layout({
-      id,
-      layoutOptions: {
-        'elk.algorithm': 'rectpacking',
-        'elk.aspectRatio': String(Math.max((target * target) / floorArea, 1)),
-        'elk.spacing.nodeNode': '14',
-        'elk.padding': '[top=14,left=14,bottom=12,right=14]',
-      },
-      children: [...districts].map(([folder, list]) => ({
-        id: `${id}|${folder}`,
-        layoutOptions: {
-          'elk.algorithm': 'rectpacking',
-          // 줄 안에서 위아래로 쌓지 않게 해, 한 줄의 건물이 같은 바닥에 서게 한다.
-          'elk.rectpacking.packing.strategy': 'SIMPLE',
-          'elk.aspectRatio': String(
-            Math.max(Math.min(list.length, 8) * 0.7, 1),
-          ),
-          'elk.spacing.nodeNode': '8',
-          'elk.padding': `[top=${DEPTH + 4},left=12,bottom=${folder ? 26 : 8},right=12]`,
-        },
-        children: list.map((b) => ({
-          id: b.id,
-          width: b.width + DEPTH,
-          height: b.height + DEPTH,
-        })),
-      })),
-    })
-    plans.push({ id, plan, buildings })
-  }
-
-  const width = Math.max(...plans.map(({ plan }) => plan.width ?? 0), 0)
-  const placed = new Map<string, Building>()
-  const plates: FloorPlate[] = []
+  const floors: FloorPlate[] = []
+  const folders: Folder[] = []
+  const buildings = new Map<string, Building>()
+  const homes = new Map<string, Box>()
+  const cardsWidth = columns * (CARD_WIDTH + GAP) - GAP + DEPTH
   let floorTop = 0
   let rightmost = 0
-  for (const { id, plan, buildings } of plans) {
-    const height = plan.height ?? 0
-    const bottom = floorTop + height
-    const at = (x: number, y: number): [number, number] => [
-      NAME_WIDTH + x + (bottom - y) * SHEAR,
-      y,
-    ]
-    const quad = (x: number, y: number, w: number, h: number) =>
-      [at(x, y), at(x + w, y), at(x + w, y + h), at(x, y + h)]
-        .map((point) => point.map((n) => n.toFixed(1)).join(','))
-        .join(' ')
 
-    const byId = new Map(buildings.map((b) => [b.id, b]))
-    const districts: District[] = []
-    for (const area of plan.children ?? []) {
-      const x = area.x ?? 0
-      const y = floorTop + (area.y ?? 0)
-      const h = area.height ?? 0
-      const [labelX] = at(x + 12, y + h)
-      districts.push({
-        name: area.id.split('|')[1] ?? '',
-        points: quad(x, y, area.width ?? 0, h),
-        x: labelX,
-        y: y + h - 8,
-        width: area.width ?? 0,
+  for (const { id: floor } of FLOORS) {
+    const files = filesByFloor.get(floor)
+    if (!files) continue
+    const groups = [
+      ...(floor === 'external' ? new Map([['', files]]) : groupFolders(files)),
+    ].map(([path, list]) => {
+      const id = `${floor}|${path}`
+      const open =
+        floor === 'external' ? id === openId : !foldable || id === openId
+      return { id, floor, path, files: list, open }
+    })
+    const placed: Folder[] = []
+    let y = floorTop + PAD
+    let width = cardsWidth
+
+    const cards = groups.filter((group) => !group.open)
+    cards.forEach((group, i) => {
+      placed.push({
+        ...group,
+        x: (i % columns) * (CARD_WIDTH + GAP),
+        y: y + DEPTH + Math.floor(i / columns) * (CARD_HEIGHT + GAP),
+        width: CARD_WIDTH,
+        height: CARD_HEIGHT,
       })
-      const rowHeights = new Map<number, number>()
-      for (const { y: top = 0, height: tall = 0 } of area.children ?? []) {
-        rowHeights.set(top, Math.max(rowHeights.get(top) ?? 0, tall))
+    })
+    y += Math.ceil(cards.length / columns) * (CARD_HEIGHT + GAP)
+
+    const standing: Building[] = []
+    for (const group of groups) {
+      if (!group.open) continue
+      const list = group.files.map((id) => build(id, floor, members))
+      // 파일이 많은 폴더는 옆으로도 넓혀 한쪽으로만 길어지지 않게 한다.
+      const inner = Math.max(
+        cardsWidth - PAD * 2 - MAX_SLANT,
+        Math.sqrt(list.length * 1.3) * (WALL_WIDTH + GAP + DEPTH),
+      )
+      const top = y
+      y += OPEN_TITLE + DEPTH
+      for (const row of intoRows(list, inner)) {
+        const tall = Math.max(...row.map((b) => b.height))
+        let x = PAD
+        for (const building of row) {
+          standing.push({ ...building, x, y: y + tall - building.height })
+          x += building.width + DEPTH + GAP
+        }
+        y += tall + GAP + DEPTH
       }
-      for (const child of area.children ?? []) {
-        const building = byId.get(child.id)
-        if (!building) continue
-        // 건물은 기울이지 않고, 발이 닿는 바닥 위치만큼 옆으로 민다.
-        const top = child.y ?? 0
-        const foot = y + top + (rowHeights.get(top) ?? 0)
-        const [left] = at(x + (child.x ?? 0), foot)
-        placed.set(child.id, {
-          ...building,
-          x: left,
-          y: foot - building.height,
-        })
-      }
+      const areaWidth = inner + PAD * 2 + MAX_SLANT
+      placed.push({
+        ...group,
+        x: 0,
+        y: top,
+        width: areaWidth,
+        height: y - top - DEPTH,
+      })
+      width = Math.max(width, areaWidth)
+      y += PAD - DEPTH
     }
-    const [frontLeft] = at(0, bottom)
-    plates.push({
-      id,
+
+    const bottom = Math.max(y - GAP + PAD, floorTop + CARD_HEIGHT)
+    const height = bottom - floorTop
+    const slant = Math.min(MAX_SLANT / height, 0.2)
+    const left = (y: number) => NAME_WIDTH + PAD + (bottom - y) * slant
+    for (const folder of placed) {
+      const at = { ...folder, x: folder.x + left(folder.y + folder.height) }
+      folders.push(at)
+      if (!at.open) for (const file of at.files) homes.set(file, at)
+    }
+    for (const building of standing) {
+      const at = {
+        ...building,
+        x: building.x + left(building.y + building.height),
+      }
+      buildings.set(at.id, at)
+      homes.set(at.id, at)
+    }
+
+    const plate = width + PAD * 2
+    const back = NAME_WIDTH + height * slant
+    floors.push({
+      id: floor,
       y: floorTop,
       height,
-      top: quad(0, floorTop, width, height),
-      edge: `M${frontLeft},${bottom}h${width}v${FLOOR_THICKNESS}h${-width}z`,
-      districts,
+      top: `${back},${floorTop} ${back + plate},${floorTop} ${NAME_WIDTH + plate},${bottom} ${NAME_WIDTH},${bottom}`,
+      edge: `M${NAME_WIDTH},${bottom}h${plate}v${FLOOR_THICKNESS}h${-plate}z`,
     })
-    rightmost = Math.max(rightmost, NAME_WIDTH + width + height * SHEAR)
+    rightmost = Math.max(rightmost, back + plate)
     floorTop = bottom + FLOOR_THICKNESS + FLOOR_GAP
   }
   return {
     width: rightmost,
     height: Math.max(floorTop - FLOOR_GAP, 0),
-    floors: plates,
-    buildings: placed,
+    floors,
+    folders,
+    buildings,
+    homes,
+    foldable,
   }
+}
+
+function build(
+  id: string,
+  floor: Floor,
+  members: Map<string, GraphNode[]>,
+): Building {
+  if (!fileOf(id)) {
+    const width = 30 + id.slice(EXTERNAL.length).length * 7.4
+    return {
+      id,
+      floor,
+      x: 0,
+      y: 0,
+      width,
+      height: BOOK_HEIGHT,
+      cells: [],
+      hidden: 0,
+    }
+  }
+  const { cells, rows, hidden } = arrange(members.get(id) ?? [])
+  const height = SIGN + rows * ROW + (rows ? 3 : 0) + (hidden ? ROW : 0)
+  return { id, floor, x: 0, y: 0, width: WALL_WIDTH, height, cells, hidden }
+}
+
+function intoRows(buildings: Building[], width: number): Building[][] {
+  const rows: Building[][] = []
+  let used = Infinity
+  for (const building of buildings) {
+    const needed = building.width + DEPTH + GAP
+    if (used + needed - GAP > width) {
+      rows.push([])
+      used = 0
+    }
+    rows.at(-1)!.push(building)
+    used += needed
+  }
+  return rows
 }
 
 /** 편집으로 창문 수가 달라진 건물. 자리를 옮기지 않고 창문만 그 안에 다시 맞춘다. */

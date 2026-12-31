@@ -20,12 +20,7 @@ import {
   type AttemptResult,
   type Question,
 } from '../../api/client'
-import {
-  arrange,
-  membersByFile,
-  refit,
-  type MapLayout,
-} from '../../render/layout'
+import { arrange, layoutMap, membersByFile, refit } from '../../render/layout'
 import { MapView, type Marks } from '../../render/MapView'
 import { ErrorNote } from '../../ui/ErrorNote'
 import { ComparePanel } from './ComparePanel'
@@ -47,14 +42,20 @@ const TABS = [
 ] as const
 type Tab = (typeof TABS)[number]['id']
 
-type Props = { analysisId: number; graph: Graph; layout: MapLayout }
+type Props = { analysisId: number; graph: Graph }
 
-export function Workspace({ analysisId, graph: base, layout }: Props) {
+export function Workspace({ analysisId, graph: base }: Props) {
   const [tab, setTab] = useState<Tab>('impact')
   const [selected, setSelected] = useState<string | null>(null)
   const [openFile, setOpenFile] = useState<string | null>(null)
   const [reveal, setReveal] = useState<{ line: number } | null>(null)
   const [allLinks, setAllLinks] = useState(false)
+  const [openFolder, setOpenFolder] = useState<string | null>(null)
+  const [columns] = useState(cardColumns)
+  const layout = useMemo(
+    () => layoutMap(base, openFolder, columns),
+    [base, openFolder, columns],
+  )
 
   const [question, setQuestion] = useState<Question | null>(null)
   const [picked, setPicked] = useState(NO_FILES)
@@ -229,6 +230,7 @@ export function Workspace({ analysisId, graph: base, layout }: Props) {
           picked={tab === 'practice' ? picked : NO_FILES}
           target={tab === 'practice' ? target : null}
           onPick={onMapPick}
+          onOpenFolder={setOpenFolder}
         />
         <div className="absolute top-3 left-3 flex flex-wrap gap-2">
           <label className="button gap-2">
@@ -357,6 +359,13 @@ export function Workspace({ analysisId, graph: base, layout }: Props) {
       </aside>
     </div>
   )
+}
+
+/** 양옆 패널을 뺀 지도 폭에 읽을 수 있는 크기로 들어가는 폴더 카드 수 */
+function cardColumns() {
+  const width = window.innerWidth
+  const map = width - 240 - Math.max(352, width * 0.3)
+  return Math.min(Math.max(Math.floor((map - 170) / 185), 2), 6)
 }
 
 /** 영향이 한 단계 번지는 연결인지 */

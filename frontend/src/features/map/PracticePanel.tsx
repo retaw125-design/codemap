@@ -137,7 +137,7 @@ export function PracticePanel(props: Props) {
             </h3>
             {picked.size === 0 ? (
               <p className="text-soft">
-                지도에서 건물을 누르거나 왼쪽 목록에서 체크하세요.
+                지도에서 폴더를 펼쳐 건물을 누르거나 왼쪽 목록에서 체크하세요.
               </p>
             ) : (
               <ul>

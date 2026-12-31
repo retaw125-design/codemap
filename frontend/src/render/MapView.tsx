@@ -14,15 +14,18 @@ import { FLOORS } from '../ui/labels'
 import {
   DEPTH,
   NAME_WIDTH,
+  OPEN_TITLE,
   type Building,
   type Cell,
+  type Folder,
   type MapLayout,
 } from './layout'
 
 const MIN_ZOOM = 0.12
-const MAX_ZOOM = 6
-const NEAR = 1.8
-const FAR = 0.55
+const MAX_ZOOM = 4
+// 이보다 작아지면 읽을 수 없는 글자는 그리지 않는다.
+const NEAR = 0.75
+const FAR = 0.5
 
 export type Marks = Map<string, Change['kind']>
 
@@ -37,12 +40,13 @@ type Props = {
   picked: Set<string>
   target: string | null
   onPick: (id: string) => void
+  onOpenFolder: (id: string | null) => void
 }
 
 type View = { x: number; y: number; k: number }
 
 export function MapView(props: Props) {
-  const { layout, levels, links, selected, onPick } = props
+  const { layout, levels, links, selected, onPick, onOpenFolder } = props
   const svg = useRef<SVGSVGElement>(null)
   const stage = useRef<SVGGElement>(null)
   const view = useRef<View>({ x: 0, y: 0, k: 1 })
@@ -59,20 +63,52 @@ export function MapView(props: Props) {
     )
   }, [])
 
+  const latest = useRef(layout)
+  useEffect(() => {
+    latest.current = layout
+  }, [layout])
+
   const fit = useCallback(() => {
     const box = svg.current?.getBoundingClientRect()
     if (!box?.width) return
+    const { width, height } = latest.current
     const k = Math.min(
-      (box.width - 32) / layout.width,
-      (box.height - 72) / layout.height,
+      (box.width - 24) / width,
+      // 위쪽 단추와 아래쪽 단추가 지도를 가리지 않게 비워 둔다.
+      (box.height - 112) / height,
       1.6,
     )
     show({
       k,
-      x: (box.width - layout.width * k) / 2,
-      y: (box.height - layout.height * k) / 2,
+      x: (box.width - width * k) / 2,
+      y: 56 + (box.height - 112 - height * k) / 2,
     })
-  }, [layout, show])
+  }, [show])
+
+  // 폴더를 열면 그 폴더를 읽을 수 있는 크기로, 닫으면 전체를 보여준다.
+  const opened = layout.foldable
+    ? layout.folders.find((folder) => folder.open)?.id
+    : undefined
+  useEffect(() => {
+    const folder = latest.current.folders.find(({ id }) => id === opened)
+    const box = svg.current?.getBoundingClientRect()
+    if (!folder || !box?.width) return fit()
+    const k = Math.min(
+      Math.max(
+        Math.min(
+          (box.width - 32) / folder.width,
+          (box.height - 112) / folder.height,
+        ),
+        0.95,
+      ),
+      1.3,
+    )
+    show({
+      k,
+      x: Math.max((box.width - folder.width * k) / 2, 16) - folder.x * k,
+      y: 60 - folder.y * k,
+    })
+  }, [opened, fit, show])
 
   const zoom = useCallback(
     (factor: number, at?: { x: number; y: number }) => {
@@ -90,8 +126,6 @@ export function MapView(props: Props) {
     },
     [show],
   )
-
-  useEffect(fit, [fit])
 
   useEffect(() => {
     const element = svg.current
@@ -114,17 +148,17 @@ export function MapView(props: Props) {
   }, [show, zoom])
 
   // 파일 목록이나 코드에서 고른 건물이 화면 밖이면 가운데로 데려온다.
-  const selectedBuilding = selected && layout.buildings.get(homeOf(selected))
+  const home = selected ? layout.homes.get(homeOf(selected)) : undefined
   useEffect(() => {
     const box = svg.current?.getBoundingClientRect()
-    if (!selectedBuilding || !box?.width) return
+    if (!home || !box?.width) return
     const { x, y, k } = view.current
-    const cx = (selectedBuilding.x + selectedBuilding.width / 2) * k + x
-    const cy = (selectedBuilding.y + selectedBuilding.height / 2) * k + y
+    const cx = (home.x + home.width / 2) * k + x
+    const cy = (home.y + home.height / 2) * k + y
     if (cx > 40 && cy > 40 && cx < box.width - 40 && cy < box.height - 40)
       return
     show({ k, x: x + box.width / 2 - cx, y: y + box.height / 2 - cy })
-  }, [selectedBuilding, show])
+  }, [home, show])
 
   function onPointerDown(event: PointerEvent<SVGSVGElement>) {
     if (event.button !== 0) return
@@ -154,6 +188,22 @@ export function MapView(props: Props) {
     [onPick],
   )
 
+  const litHomes = useMemo(() => {
+    const lit = new Map<string, number>()
+    for (const [id, level] of levels) {
+      const file = homeOf(id)
+      lit.set(file, Math.min(level, lit.get(file) ?? level))
+    }
+    return lit
+  }, [levels])
+
+  const openFolder = useCallback(
+    (id: string | null) => {
+      if (!moved.current) onOpenFolder(id)
+    },
+    [onOpenFolder],
+  )
+
   const buildings = useMemo(
     () => [...layout.buildings.values()].sort((a, b) => a.y - b.y),
     [layout],
@@ -176,6 +226,35 @@ export function MapView(props: Props) {
         </defs>
         <g ref={stage}>
           <Ground layout={layout} />
+          {layout.folders.map(
+            (folder) =>
+              folder.open && (
+                <OpenFolder
+                  key={folder.id}
+                  folder={folder}
+                  onClose={layout.foldable ? openFolder : undefined}
+                />
+              ),
+          )}
+          {/* 선은 카드와 건물 뒤로 지나가 이름을 가리지 않는다. */}
+          <Links layout={layout} links={links} style={props.linkStyle} />
+          {layout.folders.map((folder) => {
+            if (folder.open) return null
+            const has = (id: string | null) =>
+              id !== null && folder.files.includes(homeOf(id))
+            return (
+              <FolderCard
+                key={folder.id}
+                folder={folder}
+                lit={litHomes}
+                picked={props.picked}
+                state={
+                  has(props.target) ? 'target' : has(selected) ? 'selected' : ''
+                }
+                onOpen={openFolder}
+              />
+            )
+          })}
           {buildings.map((building) => (
             <BuildingShape
               key={building.id}
@@ -187,14 +266,13 @@ export function MapView(props: Props) {
                   ? 'picked'
                   : props.target && homeOf(props.target) === building.id
                     ? 'target'
-                    : selectedBuilding === building
+                    : home?.id === building.id
                       ? 'selected'
                       : ''
               }
               onPick={pick}
             />
           ))}
-          <Links layout={layout} links={links} style={props.linkStyle} />
         </g>
       </svg>
       <div className="absolute right-3 bottom-3 flex gap-1">
@@ -214,7 +292,14 @@ export function MapView(props: Props) {
         >
           +
         </button>
-        <button type="button" className="button" onClick={fit}>
+        <button
+          type="button"
+          className="button"
+          onClick={() => {
+            onOpenFolder(null)
+            fit()
+          }}
+        >
           전체 보기
         </button>
       </div>
@@ -230,56 +315,28 @@ function homeOf(id: string) {
 const Ground = memo(function Ground({ layout }: { layout: MapLayout }) {
   return layout.floors.map((floor) => {
     const label = FLOORS.find(({ id }) => id === floor.id)
-    const middle = floor.y + floor.height / 2
+    // 펼친 층은 아주 길어질 수 있어 이름을 위쪽에 둔다.
+    const middle = floor.y + Math.min(floor.height / 2, 60)
     return (
       <g key={floor.id}>
         <polygon points={floor.top} fill="#1a232b" />
-        <path d={floor.edge} fill={hue(floor.id)} opacity="0.55" />
-        {floor.districts.map((district) => (
-          <g key={district.name}>
-            {district.name && (
-              <polygon points={district.points} fill="#212c36" />
-            )}
-            <text
-              className="folder-path"
-              x={district.x}
-              y={district.y}
-              fontSize="8.5"
-              opacity="0.75"
-            >
-              {shorten(district.name, Math.floor(district.width / 5.6))}
-            </text>
-            <text
-              className="folder-name"
-              x={district.x}
-              y={district.y}
-              fontSize="17"
-              opacity="0.8"
-            >
-              {shorten(
-                district.name.split('/').slice(-3, -1).join('/'),
-                Math.floor(district.width / 11.5),
-              )}
-            </text>
-          </g>
-        ))}
+        <path d={floor.edge} fill={hue(floor.id)} opacity="0.7" />
         <text
           className="floor-name"
-          x={NAME_WIDTH - 34}
+          x={NAME_WIDTH - 12}
           y={middle}
-          fontSize="32"
+          fontSize="19"
           textAnchor="end"
           style={{ fill: hue(floor.id) }}
         >
           {label?.name}
         </text>
         <text
-          x={NAME_WIDTH - 34}
-          y={middle + 23}
-          fontSize="15"
+          className="plain"
+          x={NAME_WIDTH - 12}
+          y={middle + 18}
+          fontSize="12.5"
           textAnchor="end"
-          opacity="0.75"
-          style={{ fontFamily: 'var(--font-sans)' }}
         >
           {label?.hint}
         </text>
@@ -288,8 +345,106 @@ const Ground = memo(function Ground({ layout }: { layout: MapLayout }) {
   })
 })
 
+function folderName({ floor, path }: Folder) {
+  return floor === 'external' ? '외부 라이브러리' : path || '최상위 폴더'
+}
+
+type FolderCardProps = {
+  folder: Folder
+  lit: Map<string, number>
+  picked: Set<string>
+  state: '' | 'selected' | 'target'
+  onOpen: (id: string) => void
+}
+
+/** 접힌 폴더. 안에 있는 파일에 불이 켜지면 몇 개인지 알려준다. */
+const FolderCard = memo(function FolderCard(props: FolderCardProps) {
+  const { folder, lit, picked, state, onOpen } = props
+  const { width, height, files } = folder
+  const levels = files.flatMap((file) => lit.get(file) ?? [])
+  const level = levels.length ? Math.min(...levels) : undefined
+  const chosen = files.filter((file) => picked.has(file)).length
+  const name = folderName(folder)
+  const unit = folder.floor === 'external' ? '' : '파일 '
+  return (
+    <g
+      transform={`translate(${folder.x} ${folder.y})`}
+      className={`building folder ${level === undefined ? '' : 'lit'} ${chosen ? 'picked' : state}`}
+      style={{ '--hue': hue(folder.floor), '--level': level } as CSSProperties}
+      onClick={() => onOpen(folder.id)}
+    >
+      <title>{`${name}: 누르면 펼칩니다`}</title>
+      <path
+        className="roof"
+        d={`M0,0l${DEPTH},${-DEPTH}h${width}l${-DEPTH},${DEPTH}z`}
+      />
+      <path
+        className="side"
+        d={`M${width},0l${DEPTH},${-DEPTH}v${height}l${-DEPTH},${DEPTH}z`}
+      />
+      <rect className="wall" width={width} height={height} />
+      <text className="folder-name" x="10" y="18" fontSize="14.5">
+        {shortenPath(name, 19)}
+      </text>
+      <text className="plain" x="10" y="35" fontSize="12.5">
+        {unit}
+        {files.length.toLocaleString()}개
+      </text>
+      {(chosen > 0 || levels.length > 0) && (
+        <text
+          className="lit-count"
+          x={width - 10}
+          y="35"
+          fontSize="12.5"
+          textAnchor="end"
+        >
+          {levels.length > 0 ? `${levels.length}개 켜짐` : `${chosen}개 고름`}
+        </text>
+      )}
+      <path
+        className="ring"
+        d={`M0,0l${DEPTH},${-DEPTH}h${width}v${height}l${-DEPTH},${DEPTH}h${-width}z`}
+      />
+    </g>
+  )
+})
+
+type OpenFolderProps = { folder: Folder; onClose?: (id: null) => void }
+
+const OpenFolder = memo(function OpenFolder(props: OpenFolderProps) {
+  const { folder, onClose } = props
+  return (
+    <g transform={`translate(${folder.x} ${folder.y})`}>
+      <rect width={folder.width} height={folder.height} rx="4" fill="#212c36" />
+      <g
+        className={onClose && 'building'}
+        onClick={onClose && (() => onClose(null))}
+      >
+        <rect width={folder.width} height={OPEN_TITLE} fill="transparent" />
+        <text className="folder-name" x="12" y="20" fontSize="14.5">
+          {onClose ? '▾ ' : ''}
+          {folderName(folder)}
+          <tspan className="plain" dx="10" fontSize="12.5">
+            {folder.files.length.toLocaleString()}개
+            {onClose ? ' · 눌러서 접기' : ''}
+          </tspan>
+        </text>
+      </g>
+    </g>
+  )
+})
+
 function hue(floor: string) {
   return `var(--color-${floor === 'external' ? 'other' : floor})`
+}
+
+/** 긴 폴더 경로는 앞쪽 폴더부터 통째로 줄인다. */
+function shortenPath(path: string, max: number) {
+  let rest = path
+  while (rest.length > max - 2 && rest.includes('/')) {
+    rest = rest.slice(rest.indexOf('/') + 1)
+  }
+  return path.length <= max ? path : shorten(`…/${rest}`, max)
 }
 
 function shorten(text: string, max: number) {
@@ -346,8 +501,8 @@ const BuildingShape = memo(function BuildingShape(props: BuildingProps) {
       />
       <rect className="wall" width={width} height={height} />
       {isBook && <path className="frame" d={`M6,0v${height}M9,0v${height}`} />}
-      <text className="file-name" x={isBook ? 14 : 5} y="10.5" fontSize="8.5">
-        {shorten(name, 20)}
+      <text className="file-name" x={isBook ? 16 : 7} y="15.5" fontSize="12">
+        {isBook ? name : shorten(name, 20)}
       </text>
       {cells.map((cell) => (
         <Window
@@ -358,13 +513,7 @@ const BuildingShape = memo(function BuildingShape(props: BuildingProps) {
         />
       ))}
       {building.hidden > 0 && (
-        <text
-          className="member-name"
-          x="6"
-          y={height - 3.5}
-          fontSize="5"
-          opacity="0.75"
-        >
+        <text className="member-name" x="7" y={height - 5} fontSize="10">
           외 {building.hidden}개
         </text>
       )}
@@ -390,7 +539,7 @@ function Window({ cell, level, mark }: WindowProps) {
     mark === 'added' || mark === 'removed' ? mark : '',
   ].join(' ')
   const style = { '--level': level } as CSSProperties
-  const fits = Math.floor((width - 10) / 3.1)
+  const fits = Math.floor((width - 8) / 6.1)
   const name = nameOf(cell.id).split('.').pop() ?? ''
   return (
     <g data-id={cell.id}>
@@ -412,7 +561,7 @@ function Window({ cell, level, mark }: WindowProps) {
           rx={shape === 'pill' ? height / 2 : shape === 'room' ? 0.5 : 1}
         />
       )}
-      <text className="member-name" x={x + 5} y={y + 5.2} fontSize="5">
+      <text className="member-name" x={x + 5} y={y + 9.8} fontSize="10">
         {name.length > fits ? `${name.slice(0, fits - 1)}…` : name}
       </text>
       {shape === 'table' && (
@@ -441,22 +590,28 @@ function Window({ cell, level, mark }: WindowProps) {
 }
 
 const MAX_LINKS = 400
+const MAX_LINK_WIDTH = 5
 
 type LinksProps = { layout: MapLayout; links: Edge[]; style: 'lit' | 'quiet' }
 
-/** 같은 두 건물 사이의 연결은 하나로 그린다. 추정한 연결뿐이면 점선이다. */
+/** 같은 두 자리(건물·폴더) 사이의 연결은 하나로 합치고, 많을수록 굵게 그린다. 추정한 연결뿐이면 점선이다. */
 const Links = memo(function Links({ layout, links, style }: LinksProps) {
-  const pairs = new Map<string, Edge>()
+  const pairs = new Map<string, { edge: Edge; count: number }>()
   for (const edge of links) {
-    const from = homeOf(edge.from)
-    const to = homeOf(edge.to)
-    const key = `${from}|${to}`
-    if (from === to || pairs.get(key)?.confidence === 'exact') continue
-    pairs.set(key, { ...edge, from, to })
+    const from = layout.homes.get(homeOf(edge.from))?.id
+    const to = layout.homes.get(homeOf(edge.to))?.id
+    if (!from || !to || from === to) continue
+    const key = `${from} ${to}`
+    const known = pairs.get(key)
+    pairs.set(key, {
+      edge: known?.edge.confidence === 'exact' ? known.edge : edge,
+      count: (known?.count ?? 0) + 1,
+    })
   }
-  return [...pairs.entries()].slice(0, MAX_LINKS).map(([key, edge]) => {
-    const a = layout.buildings.get(edge.from)
-    const b = layout.buildings.get(edge.to)
+  const shown = [...pairs].sort((a, b) => b[1].count - a[1].count)
+  return shown.slice(0, MAX_LINKS).map(([key, { edge, count }]) => {
+    const a = layout.homes.get(homeOf(edge.from))
+    const b = layout.homes.get(homeOf(edge.to))
     if (!a || !b) return null
     const ax = a.x + a.width / 2
     const ay = a.y + a.height / 2
@@ -468,6 +623,7 @@ const Links = memo(function Links({ layout, links, style }: LinksProps) {
         key={key}
         className={`link ${style === 'quiet' ? 'quiet' : ''} ${edge.confidence}`}
         strokeOpacity={pairs.size > 60 ? 0.35 : 1}
+        strokeWidth={Math.min(1.3 + Math.log2(count) * 0.5, MAX_LINK_WIDTH)}
         d={`M${ax},${ay}Q${(ax + bx) / 2 + bend},${(ay + by) / 2 - bend} ${bx},${by}`}
       />
     )

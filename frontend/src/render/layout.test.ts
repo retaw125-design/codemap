@@ -1,8 +1,7 @@
 // @vitest-environment node
-import ELK from 'elkjs/lib/elk.bundled.js'
 import { expect, it } from 'vitest'
 import type { Graph, GraphNode } from '../analysis/types'
-import { arrange, DEPTH, layoutMap, refit } from './layout'
+import { arrange, DEPTH, groupFolders, layoutMap, refit } from './layout'
 
 function node(id: string, extra: Partial<GraphNode> = {}): GraphNode {
   return {
@@ -18,10 +17,11 @@ function node(id: string, extra: Partial<GraphNode> = {}): GraphNode {
   }
 }
 
-it('건물이 서로 겹치지 않는다', async () => {
-  const layers = ['api', 'service', 'repository', 'model', 'other'] as const
+const layers = ['api', 'service', 'repository', 'model', 'other'] as const
+
+function city(files: number): Graph {
   const nodes: GraphNode[] = []
-  for (let i = 0; i < 120; i++) {
+  for (let i = 0; i < files; i++) {
     const path = `app/${'abcdefghijk'[i % 11]}/file_${i}.py`
     const layer = layers[i % 5]!
     nodes.push(node(path, { kind: 'module', layer }))
@@ -32,29 +32,73 @@ it('건물이 서로 겹치지 않는다', async () => {
   for (let i = 0; i < 20; i++) {
     nodes.push(node(`external::lib${i}`, { kind: 'external', file: null }))
   }
-  const graph: Graph = {
+  return {
     nodes,
     edges: [],
     module_index: { files: [], reexports: {} },
     failed_files: [],
   }
-  const { buildings } = await layoutMap(graph, new ELK())
-  expect(buildings.size).toBe(140)
+}
 
-  const all = [...buildings.values()]
-  const overlapping = all.flatMap((a, i) =>
-    all
-      .slice(i + 1)
-      .filter(
-        (b) =>
-          a.x < b.x + b.width &&
-          b.x < a.x + a.width &&
-          a.y - DEPTH < b.y + b.height &&
-          b.y - DEPTH < a.y + a.height,
-      )
-      .map((b) => `${a.id} ${b.id}`),
-  )
-  expect(overlapping).toEqual([])
+it('파일이 아무리 많아도 전체 보기의 글자가 읽을 수 있는 크기로 남는다', () => {
+  const { width, height, buildings, homes } = layoutMap(city(2000), null, 3)
+  // 1440×900 창에서 지도에 남는 자리. 폴더 이름은 14.5 크기로 그린다.
+  const zoom = Math.min((768 - 24) / width, (850 - 112) / height)
+  expect(14.5 * zoom).toBeGreaterThan(11)
+  expect(buildings.size).toBe(0)
+  expect(homes.size).toBe(2020)
+})
+
+it('폴더 하나를 펼쳐도 건물과 카드가 서로 겹치지 않는다', () => {
+  const graph = city(300)
+  const closed = layoutMap(graph, null, 3)
+  for (const { id, files } of closed.folders) {
+    const { folders, buildings } = layoutMap(graph, id, 3)
+    expect([...buildings.keys()].sort()).toEqual([...files].sort())
+    const all = [...buildings.values(), ...folders.filter((f) => !f.open)]
+    const overlapping = all.flatMap((a, i) =>
+      all
+        .slice(i + 1)
+        .filter(
+          (b) =>
+            a.x < b.x + b.width &&
+            b.x < a.x + a.width &&
+            a.y - DEPTH < b.y + b.height &&
+            b.y - DEPTH < a.y + a.height,
+        )
+        .map((b) => `${a.id} ${b.id}`),
+    )
+    expect(overlapping).toEqual([])
+    const area = folders.find((f) => f.open)!
+    for (const b of buildings.values()) {
+      expect(b.x).toBeGreaterThanOrEqual(area.x)
+      expect(b.x + b.width + DEPTH).toBeLessThanOrEqual(area.x + area.width)
+      expect(b.y + b.height).toBeLessThanOrEqual(area.y + area.height)
+    }
+  }
+})
+
+it('파일이 적은 저장소는 처음부터 펼쳐 보여준다', () => {
+  const { buildings, foldable } = layoutMap(city(8), null, 3)
+  expect(foldable).toBe(false)
+  expect(buildings.size).toBe(8)
+})
+
+it('폴더가 많으면 깊고 작은 폴더부터 상위 폴더에 합친다', () => {
+  const files = [
+    'main.py',
+    ...['a', 'b', 'c', 'd', 'e'].map((name) => `app/${name}/x.py`),
+    'app/e/deep/one.py',
+    'app/e/deep/two.py',
+  ]
+  const groups = groupFolders(files)
+  expect(groups.size).toBe(6)
+  expect(groups.get('app/e')).toEqual([
+    'app/e/x.py',
+    'app/e/deep/one.py',
+    'app/e/deep/two.py',
+  ])
+  expect([...groups.values()].flat().sort()).toEqual([...files].sort())
 })
 
 it('클래스는 메서드 칸을 품고, 너무 많으면 남은 수를 알려준다', () => {
