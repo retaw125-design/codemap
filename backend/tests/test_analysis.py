@@ -70,11 +70,16 @@ def test_roles_and_layers() -> None:
         ("app/db/models.py", "model"),
         ("app/crud.py", "repository"),
         ("tests/services/test_feed.py", "other"),
+        ("app/models/domain/user.py", "model"),
         ("main.py", "other"),
     ],
 )
 def test_layer_from_path(path: str, layer: str) -> None:
     assert layer_of(path, []) == layer
+
+
+def test_endpoints_inside_tests_are_not_the_api_layer() -> None:
+    assert layer_of("tests/test_api/test_errors.py", ["api_endpoint"]) == "other"
 
 
 def test_affected_files_excludes_the_changed_file() -> None:

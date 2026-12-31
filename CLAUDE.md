@@ -3,6 +3,7 @@
 ## 이 프로젝트는
 코드를 읽을 줄은 알지만 구조가 안 보이는 개발 학습자가, 공개 GitHub 저장소를 2.5D 층 지도로 보며
 "어디를 바꾸면 어디에 영향이 가는지" 훈련하는 서비스다. 상세는 `docs/01-product.md`.
+2026-12-31부터 배포하지 않고 로컬에서 혼자 쓰는 프로그램이다. 현재 상태는 `HANDOFF.md`가 문서 01~07보다 우선한다.
 
 ## 작업 시작 전
 1. 오늘 작업과 완료 기준을 `docs/06-dev-and-deploy.md`에서 확인한다.
@@ -42,7 +43,7 @@
 - OpenAI 호출은 `infrastructure/llm/gateway`를 통해서만 한다.
 - 구조화된 출력(JSON 스키마)을 반드시 사용한다.
 - 프롬프트는 고정 부분(지시문, 저장소 요약)을 앞에, 바뀌는 부분(문제, 답안)을 뒤에 둔다. 프롬프트 캐시 적중을 위해서다.
-- 모든 호출을 `llm_calls`에 기록한다(모델, 토큰, 캐시 토큰, 비용, 지연, 결과).
+- 모든 호출을 `llm_calls`에 기록한다(모델, 토큰, 캐시 토큰, 지연, 결과).
 - 연속 실패 시 차단기가 열리고, 규칙 기반 기능만 동작한다.
 - LLM이 만든 정답의 노드는 그래프에 실제로 존재하는지 규칙으로 검증한 뒤에만 저장한다.
 
@@ -59,11 +60,12 @@
 - 모든 답변, 작업 설명, 명령 승인 요청의 설명 문구는 한국어로 작성한다.
 
 ## 명령어
+- 전체 실행: `./start.command` (http://localhost:8420, 데이터는 `backend/data/codemap.db`)
 - 백엔드(`backend/`에서): `uv sync`, `uv run pytest`, `uv run ruff check`, `uv run ruff format`, `uv run mypy`
 - 백엔드 서버: `uv run uvicorn app.main:app --reload` (환경변수는 `backend/.env.example` 참고)
 - 프론트엔드(`frontend/`에서): `npm ci`, `npm test`, `npm run lint`, `npm run format`, `npm run typecheck`, `npm run build`, `npm run dev`
 - API 타입 생성: `frontend/`에서 `npm run gen:api` (백엔드 스키마를 바꾸면 실행하고 결과를 커밋한다. CI가 최신 여부를 검사한다)
-- CI: `.github/workflows/ci.yml` — 백엔드, 프론트엔드, 타입 최신 여부, 키 유출(gitleaks), 백엔드 Docker 이미지 빌드
+- CI: `.github/workflows/ci.yml` — 백엔드, 프론트엔드, 타입 최신 여부, 키 유출(gitleaks)
 
 ## 폴더 구조
 ```
@@ -84,8 +86,8 @@ codemap/
 │   │   │   └── learning/     # 문제, 풀이 기록, 채점 규칙, 저장소 인터페이스
 │   │   ├── infrastructure/
 │   │   │   ├── parsing/      # 언어 어댑터, 프레임워크 인식기
-│   │   │   ├── persistence/  # Supabase 저장소, 작업 큐
-│   │   │   ├── llm/          # 게이트웨이, OpenAI 클라이언트, 캐시, 차단기
+│   │   │   ├── persistence/  # SQLite 저장소, 작업 큐
+│   │   │   ├── llm/          # 게이트웨이(OpenAI 호출, 차단기)
 │   │   │   └── git/          # 저장소 가져오기
 │   │   └── worker.py
 │   └── tests/

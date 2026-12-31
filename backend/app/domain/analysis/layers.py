@@ -8,23 +8,36 @@ from app.domain.analysis.graph import Layer
 _NAMES: dict[Layer, set[str]] = {
     "api": {"api", "apis", "router", "routers", "route", "routes", "endpoint", "endpoints"}
     | {"view", "views", "controller", "controllers", "handler", "handlers"},
-    "service": {"service", "services", "usecase", "usecases", "application", "domain", "logic"},
+    "service": {"service", "services", "usecase", "usecases", "application", "logic"},
     "repository": {"repository", "repositories", "repo", "repos", "crud", "dao", "db", "database"}
     | {"persistence", "storage", "migrations", "alembic"},
-    "model": {"model", "models", "entity", "entities", "schema", "schemas", "dto", "dtos"},
+    "model": {
+        "model",
+        "models",
+        "domain",
+        "entity",
+        "entities",
+        "schema",
+        "schemas",
+        "dto",
+        "dtos",
+    },
 }
+
+_TESTS = {"test", "tests"}
 
 
 def layer_of(path: str, roles: Collection[str | None]) -> Layer:
+    *folders, filename = path.split("/")
+    stem = filename.removesuffix(".py")
+    # 테스트 안의 API나 테이블은 앱의 층이 아니다.
+    if stem == "conftest" or any(n in _TESTS or n.startswith("test_") for n in (stem, *folders)):
+        return "other"
     if "api_endpoint" in roles:
         return "api"
     if "db_model" in roles:
         return "model"
-    *folders, filename = path.split("/")
-    stem = filename.removesuffix(".py")
     # 파일에 가까운 이름일수록 믿는다. feed_service.py처럼 붙은 이름은 끝 단어를 본다.
-    if stem.startswith("test_") or stem == "conftest" or "tests" in folders or "test" in folders:
-        return "other"
     for name in (stem, *reversed(folders)):
         words = re.split(r"[_\-]", name.lower())
         for candidate in (name.lower(), words[-1]):

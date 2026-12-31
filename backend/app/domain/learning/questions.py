@@ -25,7 +25,7 @@ def impact_questions(graph: CodeGraph) -> list[NewQuestion]:
                 "type": "impact",
                 "target_node_id": node["id"],
                 "prompt": f"{node['file']}의 {_LABELS[node['kind']]} {name} 동작을 바꾸면"
-                " 영향받는 파일을 모두 고르세요.",
+                " 영향받는 다른 파일을 모두 고르세요.",
                 "answer_files": answer,
                 "rationale": None,
             }

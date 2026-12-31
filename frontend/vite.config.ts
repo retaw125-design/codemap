@@ -1,3 +1,4 @@
+import tailwindcss from '@tailwindcss/vite'
 import react from '@vitejs/plugin-react'
 import { loadEnv } from 'vite'
 import { defineConfig } from 'vitest/config'
@@ -13,7 +14,11 @@ export default defineConfig(({ command, mode }) => {
   }
 
   return {
-    plugins: [react()],
+    plugins: [react(), tailwindcss()],
+    // 추출 규칙(../shared)을 서버와 함께 쓴다.
+    server: { fs: { allow: ['..'] } },
+    // Monaco와 ELK는 원래 크다. 지도 화면을 열 때만 따로 내려받는다.
+    build: { chunkSizeWarningLimit: 4000 },
     test: {
       environment: 'jsdom',
       setupFiles: ['./src/test/setup.ts'],

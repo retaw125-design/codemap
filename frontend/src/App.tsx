@@ -1,75 +1,39 @@
-import { useEffect, useState } from 'react'
-import { apiClient, type ApiClient, type ErrorResponse } from './api/client'
+import { lazy, Suspense } from 'react'
+import { History } from './features/history/History'
+import { Home } from './features/home/Home'
+import { linkTo, usePath } from './router'
+import { Header } from './ui/Header'
 
-const CONNECTION_FAILED =
-  '서버에 연결할 수 없습니다. 잠시 후 다시 시도해 주세요.'
-const UNEXPECTED_RESPONSE =
-  '서버가 예상하지 못한 응답을 보냈습니다. 잠시 후 다시 시도해 주세요.'
+const MapPage = lazy(() => import('./features/map/MapPage'))
 
-type HealthState =
-  | { kind: 'loading' }
-  | { kind: 'ok' }
-  | { kind: 'error'; message: string; requestId?: string }
+function App() {
+  const path = usePath()
+  const map = /^\/map\/(\d+)$/.exec(path)
 
-function isErrorResponse(value: unknown): value is ErrorResponse {
-  return (
-    typeof value === 'object' &&
-    value !== null &&
-    typeof (value as ErrorResponse).message === 'string' &&
-    typeof (value as ErrorResponse).request_id === 'string'
-  )
-}
-
-async function checkHealth(client: ApiClient): Promise<HealthState> {
-  try {
-    const { data, error } = await client.GET('/health')
-    if (data) {
-      return { kind: 'ok' }
-    }
-    if (isErrorResponse(error)) {
-      return {
-        kind: 'error',
-        message: error.message,
-        requestId: error.request_id,
-      }
-    }
-    return { kind: 'error', message: UNEXPECTED_RESPONSE }
-  } catch {
-    return { kind: 'error', message: CONNECTION_FAILED }
+  if (path === '/') return <Home />
+  if (path === '/history') return <History />
+  if (map) {
+    return (
+      <Suspense
+        fallback={<p className="text-soft p-6">지도 도구를 여는 중입니다…</p>}
+      >
+        <MapPage key={map[1]} analysisId={Number(map[1])} />
+      </Suspense>
+    )
   }
-}
-
-type AppProps = {
-  client?: ApiClient
-}
-
-function App({ client = apiClient }: AppProps) {
-  const [health, setHealth] = useState<HealthState>({ kind: 'loading' })
-
-  useEffect(() => {
-    let ignore = false
-    void checkHealth(client).then((state) => {
-      if (!ignore) {
-        setHealth(state)
-      }
-    })
-    return () => {
-      ignore = true
-    }
-  }, [client])
-
   return (
-    <main>
-      <h1>CodeMap</h1>
-      {health.kind === 'loading' && <p>서버 상태를 확인하는 중입니다…</p>}
-      {health.kind === 'ok' && <p>API 정상 · DB 정상</p>}
-      {health.kind === 'error' && (
-        <>
-          <p role="alert">{health.message}</p>
-          {health.requestId && <p>요청 ID: {health.requestId}</p>}
-        </>
-      )}
-    </main>
+    <>
+      <Header />
+      <main className="mx-auto max-w-2xl px-6 py-16">
+        <h1 className="text-2xl font-bold">없는 주소입니다</h1>
+        <p className="text-soft mt-2">
+          <a {...linkTo('/')} className="text-lamp underline">
+            첫 화면
+          </a>
+          에서 저장소를 골라 주세요.
+        </p>
+      </main>
+    </>
   )
 }
 
