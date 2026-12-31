@@ -5,6 +5,9 @@ set -e
 cd "${0:A:h}"
 export PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
 
+# 요금이 나오는 AI 기능은 backend/.env에 키를 직접 적었을 때만 켠다.
+unset OPENAI_API_KEY
+
 port="${CODEMAP_PORT:-8420}"
 url="http://localhost:$port"
 

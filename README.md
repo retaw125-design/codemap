@@ -24,7 +24,7 @@
 `backend/.env.example`을 `backend/.env`로 복사해 채운다.
 
 - `OPENAI_API_KEY`: 기능 추가 위치 문제와 이유 채점을 켠다. 켜면 답안과 저장소 요약(파일·함수 이름)이 OpenAI로 전송되고 요금이 나온다.
-  **터미널 환경변수에 이미 이 이름의 키가 있으면 `.env`가 없어도 켜진다.** 끄고 실행하려면 `OPENAI_API_KEY= ./start.command`.
+  `start.command`는 터미널 환경변수에 있는 키를 쓰지 않는다. 이 파일에 적었을 때만 켜진다.
 - `GITHUB_TOKEN`: GitHub 요청 한도를 시간당 60회에서 5,000회로 늘린다. 권한은 줄 필요 없다.
 
 분석 결과와 풀이 기록은 `backend/data/codemap.db` 파일 하나에 있다. 백업은 프로그램을 끄고 이 파일을 복사하면 된다.
