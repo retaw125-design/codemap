@@ -176,7 +176,7 @@
 .map .folder.lit .roof {
   fill: var(--color-lamp);
 }
-/* 불빛을 보는 동안 관련 없는 건물은 어두워진다. 이름은 계속 읽혀야 하고, 뒤의 선이 비치면 안 된다. */
+/* 불빛을 보는 동안 관련 없는 건물은 어두워진다. 이름은 계속 읽혀야 한다. */
 .map.dark-out .building:not(.lit, .selected) .wall {
   fill: color-mix(in oklab, var(--hue) 10%, #1b242c);
 }
@@ -196,23 +196,45 @@
   display: none;
 }
 
+.map .open-folder rect {
+  fill: #212c36;
+}
+
+/* 연결선은 카드 위에 그린다. 점에서 시작해 화살표에서 끝난다. */
 .map .link {
-  fill: none;
-  stroke: var(--color-lamp);
-  vector-effect: non-scaling-stroke;
-  opacity: 0.6;
+  --line: var(--color-lamp);
   pointer-events: none;
 }
+.map .link path {
+  fill: none;
+  stroke: var(--line);
+  vector-effect: non-scaling-stroke;
+}
+/* 카드 이름 위를 지나가도 선과 글자가 섞이지 않게 어두운 테두리를 두른다. */
+.map .link .casing {
+  stroke: var(--color-night);
+  stroke-opacity: 0.75;
+}
+.map .link .tip {
+  fill: var(--line);
+  stroke: var(--color-night);
+  stroke-width: 1;
+}
 .map .link.quiet {
-  stroke: var(--color-soft);
-  opacity: 0.22;
+  --line: var(--color-soft);
 }
-.map .link.inferred {
-  stroke-dasharray: 4 4;
+.map .link.crowded {
+  opacity: 0.4;
 }
-.map .link.broken {
-  stroke: var(--color-removed);
+.map .link.inferred .line {
+  stroke-dasharray: 5 4;
+}
+.map .link.focus {
+  --line: var(--color-lamp);
   opacity: 1;
+}
+.map .link.away {
+  opacity: 0.1;
 }
 
 /* --- 코드 편집기 --- */

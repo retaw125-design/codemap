@@ -3,7 +3,8 @@ import { EXTERNAL, fileOf } from '../analysis/types'
 import { FLOORS, type Floor } from '../ui/labels'
 
 // 지도 좌표: 화면과 같은 방향이고, 바닥의 뒤쪽일수록 오른쪽으로 밀려 비스듬해 보인다.
-// 전체 보기에서도 글자가 읽히도록 폴더는 카드로 접어 두고, 연 폴더 하나만 파일 건물로 펼친다.
+// 전체 보기에서도 글자가 읽히도록 폴더는 카드로 접어 두고, 연 폴더 하나만 카드 바로 아래에 파일 건물로 펼친다.
+// 카드의 자리는 펼쳐도 바뀌지 않는다. 아래 줄만 펼친 높이만큼 내려간다.
 
 export const DEPTH = 7 // 건물 옆면과 지붕의 깊이
 export const ROW = 15 // 창문 한 줄의 높이
@@ -15,11 +16,12 @@ const BOOK_HEIGHT = 24
 const MAX_ROWS = 12
 const CARD_WIDTH = 188
 const CARD_HEIGHT = 44
+const CARD_GAP = 26 // 카드 사이로 연결선의 점과 화살표가 지나갈 틈
 const GAP = 14
 const PAD = 12
 const FLOOR_GAP = 16
 const FLOOR_THICKNESS = 6
-const MAX_SLANT = 40
+const SLANT = 20
 // 한 층의 카드가 이보다 많으면 깊은 폴더부터 상위 폴더에 합친다.
 const MAX_FOLDERS = 6
 // 파일이 이 정도로 적으면 접지 않아도 읽힌다.
@@ -35,16 +37,24 @@ export type Cell = {
   height: number
 }
 
-type Box = { id: string; x: number; y: number; width: number; height: number }
+export type Box = {
+  id: string
+  x: number
+  y: number
+  width: number
+  height: number
+}
 
 export type Building = Box & { floor: Floor; cells: Cell[]; hidden: number }
 
-/** 접혀 있으면 카드, 열려 있으면 건물들이 선 구역 */
+/** 폴더 카드. 열려 있으면 area에 건물들이 선다. 접을 수 없는 폴더는 카드 없이 area만 그린다. */
 export type Folder = Box & {
   floor: Floor
   path: string
   files: string[]
   open: boolean
+  foldable: boolean
+  area: Box | null
 }
 
 export type FloorPlate = {
@@ -63,8 +73,6 @@ export type MapLayout = {
   buildings: Map<string, Building>
   /** 파일(라이브러리)이 지금 지도에서 보이는 자리: 펼쳤으면 건물, 접었으면 폴더 카드 */
   homes: Map<string, Box>
-  /** 카드를 열고 닫을 수 있는지. 작은 저장소는 처음부터 모두 펼쳐 둔다. */
-  foldable: boolean
 }
 
 /** 정의들을 벽의 창문으로 늘어놓는다. 클래스는 칸이 나뉜 상자, 메서드는 그 안의 칸이다. */
@@ -178,99 +186,95 @@ export function layoutMap(
     else filesByFloor.set(floor, [node.id])
   }
   const count = graph.nodes.filter((node) => node.kind === 'module').length
-  const foldable = count > FEW_FILES
+  const left = NAME_WIDTH + PAD + SLANT
 
   const floors: FloorPlate[] = []
   const folders: Folder[] = []
   const buildings = new Map<string, Building>()
   const homes = new Map<string, Box>()
-  const cardsWidth = columns * (CARD_WIDTH + GAP) - GAP + DEPTH
+  const cardsWidth = columns * (CARD_WIDTH + CARD_GAP) - CARD_GAP + DEPTH
   let floorTop = 0
   let rightmost = 0
 
   for (const { id: floor } of FLOORS) {
     const files = filesByFloor.get(floor)
     if (!files) continue
-    const groups = [
-      ...(floor === 'external' ? new Map([['', files]]) : groupFolders(files)),
-    ].map(([path, list]) => {
-      const id = `${floor}|${path}`
-      const open =
-        floor === 'external' ? id === openId : !foldable || id === openId
-      return { id, floor, path, files: list, open }
-    })
-    const placed: Folder[] = []
+    const groups =
+      floor === 'external' ? new Map([['', files]]) : groupFolders(files)
+    // 작은 저장소는 처음부터 모두 펼쳐 둔다. 라이브러리만은 늘 접을 수 있다.
+    const foldable = floor === 'external' || count > FEW_FILES
     let y = floorTop + PAD
     let width = cardsWidth
 
-    const cards = groups.filter((group) => !group.open)
-    cards.forEach((group, i) => {
-      placed.push({
-        ...group,
-        x: (i % columns) * (CARD_WIDTH + GAP),
-        y: y + DEPTH + Math.floor(i / columns) * (CARD_HEIGHT + GAP),
-        width: CARD_WIDTH,
-        height: CARD_HEIGHT,
-      })
-    })
-    y += Math.ceil(cards.length / columns) * (CARD_HEIGHT + GAP)
-
-    const standing: Building[] = []
-    for (const group of groups) {
-      if (!group.open) continue
-      const list = group.files.map((id) => build(id, floor, members))
+    const stand = (folder: string, files: string[]): Box => {
+      const list = files.map((id) => build(id, floor, members))
       // 파일이 많은 폴더는 옆으로도 넓혀 한쪽으로만 길어지지 않게 한다.
       const inner = Math.max(
-        cardsWidth - PAD * 2 - MAX_SLANT,
+        cardsWidth - PAD * 2,
         Math.sqrt(list.length * 1.3) * (WALL_WIDTH + GAP + DEPTH),
       )
       const top = y
       y += OPEN_TITLE + DEPTH
       for (const row of intoRows(list, inner)) {
         const tall = Math.max(...row.map((b) => b.height))
-        let x = PAD
+        let x = left + PAD
         for (const building of row) {
-          standing.push({ ...building, x, y: y + tall - building.height })
+          const at = { ...building, x, y: y + tall - building.height }
+          buildings.set(at.id, at)
+          homes.set(at.id, at)
           x += building.width + DEPTH + GAP
         }
         y += tall + GAP + DEPTH
       }
-      const areaWidth = inner + PAD * 2 + MAX_SLANT
-      placed.push({
-        ...group,
-        x: 0,
+      const area = {
+        id: folder,
+        x: left,
         y: top,
-        width: areaWidth,
+        width: inner + PAD * 2,
         height: y - top - DEPTH,
-      })
-      width = Math.max(width, areaWidth)
-      y += PAD - DEPTH
-    }
-
-    const bottom = Math.max(y - GAP + PAD, floorTop + CARD_HEIGHT)
-    const height = bottom - floorTop
-    const slant = Math.min(MAX_SLANT / height, 0.2)
-    const left = (y: number) => NAME_WIDTH + PAD + (bottom - y) * slant
-    for (const folder of placed) {
-      const at = { ...folder, x: folder.x + left(folder.y + folder.height) }
-      folders.push(at)
-      if (!at.open) for (const file of at.files) homes.set(file, at)
-    }
-    for (const building of standing) {
-      const at = {
-        ...building,
-        x: building.x + left(building.y + building.height),
       }
-      buildings.set(at.id, at)
-      homes.set(at.id, at)
+      width = Math.max(width, area.width)
+      y += PAD - DEPTH
+      return area
     }
 
-    const plate = width + PAD * 2
-    const back = NAME_WIDTH + height * slant
+    const all = [...groups].map(([path, files]) => {
+      const id = `${floor}|${path}`
+      return { id, floor, path, files, foldable, open: id === openId }
+    })
+    if (!foldable) {
+      for (const group of all) {
+        const area = stand(group.id, group.files)
+        folders.push({ ...group, ...area, open: true, area })
+      }
+    }
+    for (let i = 0; foldable && i < all.length; i += columns) {
+      const row = all.slice(i, i + columns).map((group, column): Folder => ({
+        ...group,
+        x: left + column * (CARD_WIDTH + CARD_GAP),
+        y: y + DEPTH,
+        width: CARD_WIDTH,
+        height: CARD_HEIGHT,
+        area: null,
+      }))
+      y += CARD_HEIGHT + CARD_GAP
+      for (const card of row) {
+        folders.push(card)
+        if (card.open) card.area = stand(card.id, card.files)
+        else for (const file of card.files) homes.set(file, card)
+      }
+    }
+
+    const bottom = Math.max(
+      y - (foldable ? CARD_GAP : GAP) + DEPTH + PAD,
+      floorTop + CARD_HEIGHT,
+    )
+    const plate = SLANT + width + PAD * 2
+    const back = NAME_WIDTH + SLANT
     floors.push({
       id: floor,
       y: floorTop,
-      height,
+      height: bottom - floorTop,
       top: `${back},${floorTop} ${back + plate},${floorTop} ${NAME_WIDTH + plate},${bottom} ${NAME_WIDTH},${bottom}`,
       edge: `M${NAME_WIDTH},${bottom}h${plate}v${FLOOR_THICKNESS}h${-plate}z`,
     })
@@ -284,7 +288,6 @@ export function layoutMap(
     folders,
     buildings,
     homes,
-    foldable,
   }
 }
 

@@ -251,6 +251,12 @@ export function Workspace({ analysisId, graph: base }: Props) {
               불 끄기
             </button>
           )}
+          {links.length > 0 && (
+            <p className="text-soft bg-night/80 self-center rounded px-2 py-1 text-xs">
+              점은 쓰는 쪽, 화살표는 쓰이는 쪽입니다. 카드를 가리키면 그 연결만
+              또렷해집니다.
+            </p>
+          )}
         </div>
         {failed.size > 0 && (
           <p className="text-soft absolute bottom-4 left-4 text-xs">

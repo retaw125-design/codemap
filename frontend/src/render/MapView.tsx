@@ -2,8 +2,10 @@ import {
   memo,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
+  useState,
   type CSSProperties,
   type PointerEvent,
 } from 'react'
@@ -11,21 +13,25 @@ import type { Change } from '../analysis/edits'
 import type { Levels } from '../analysis/impact'
 import { EXTERNAL, fileOf, nameOf, type Edge } from '../analysis/types'
 import { FLOORS } from '../ui/labels'
+import { EDGE, keepInPlace, revealFolder, type View } from './camera'
 import {
   DEPTH,
   NAME_WIDTH,
   OPEN_TITLE,
+  type Box,
   type Building,
   type Cell,
   type Folder,
   type MapLayout,
 } from './layout'
+import { Links } from './Links'
 
 const MIN_ZOOM = 0.12
 const MAX_ZOOM = 4
 // 이보다 작아지면 읽을 수 없는 글자는 그리지 않는다.
 const NEAR = 0.75
 const FAR = 0.5
+const GLIDE_MS = 280
 
 export type Marks = Map<string, Change['kind']>
 
@@ -43,17 +49,22 @@ type Props = {
   onOpenFolder: (id: string | null) => void
 }
 
-type View = { x: number; y: number; k: number }
-
 export function MapView(props: Props) {
   const { layout, levels, links, selected, onPick, onOpenFolder } = props
   const svg = useRef<SVGSVGElement>(null)
   const stage = useRef<SVGGElement>(null)
   const view = useRef<View>({ x: 0, y: 0, k: 1 })
   const moved = useRef(false)
+  const drawn = useRef(layout)
+
+  const gliding = useRef(0)
+  // 폴더를 펼치기 직전의 화면. 접으면 이 화면으로 돌아간다.
+  const beforeOpen = useRef<View | null>(null)
+  const [hovered, setHovered] = useState<string | null>(null)
 
   // 이동과 확대는 React를 거치지 않고 바로 적용해야 큰 지도에서도 끊기지 않는다.
   const show = useCallback((next: View) => {
+    cancelAnimationFrame(gliding.current)
     view.current = next
     const { x, y, k } = next
     stage.current?.setAttribute('transform', `translate(${x} ${y}) scale(${k})`)
@@ -63,52 +74,69 @@ export function MapView(props: Props) {
     )
   }, [])
 
-  const latest = useRef(layout)
-  useEffect(() => {
-    latest.current = layout
-  }, [layout])
+  // 화면이 저절로 움직일 때는 어디로 가는지 눈으로 따라갈 수 있게 미끄러진다.
+  const glide = useCallback(
+    (to: View) => {
+      if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+        return show(to)
+      }
+      const from = view.current
+      const began = performance.now()
+      const step = (now: number) => {
+        const t = Math.min(Math.max((now - began) / GLIDE_MS, 0), 1)
+        const eased = 1 - (1 - t) ** 3
+        const at = (key: keyof View) =>
+          from[key] + (to[key] - from[key]) * eased
+        show({ x: at('x'), y: at('y'), k: at('k') })
+        if (t < 1) gliding.current = requestAnimationFrame(step)
+      }
+      cancelAnimationFrame(gliding.current)
+      gliding.current = requestAnimationFrame(step)
+    },
+    [show],
+  )
+  useEffect(() => () => cancelAnimationFrame(gliding.current), [])
 
-  const fit = useCallback(() => {
+  const whole = useCallback((): View | null => {
     const box = svg.current?.getBoundingClientRect()
-    if (!box?.width) return
-    const { width, height } = latest.current
+    if (!box?.width) return null
+    const { width, height } = drawn.current
     const k = Math.min(
       (box.width - 24) / width,
-      // 위쪽 단추와 아래쪽 단추가 지도를 가리지 않게 비워 둔다.
-      (box.height - 112) / height,
+      (box.height - EDGE * 2) / height,
       1.6,
     )
-    show({
+    return {
       k,
       x: (box.width - width * k) / 2,
-      y: 56 + (box.height - 112 - height * k) / 2,
-    })
-  }, [show])
+      y: EDGE + (box.height - EDGE * 2 - height * k) / 2,
+    }
+  }, [])
 
-  // 폴더를 열면 그 폴더를 읽을 수 있는 크기로, 닫으면 전체를 보여준다.
-  const opened = layout.foldable
-    ? layout.folders.find((folder) => folder.open)?.id
-    : undefined
-  useEffect(() => {
-    const folder = latest.current.folders.find(({ id }) => id === opened)
+  useLayoutEffect(() => {
+    const start = whole()
+    if (start) show(start)
+  }, [whole, show])
+
+  // 그리기 전에 누른 카드를 제자리에 붙들어야 화면이 튀지 않는다.
+  useLayoutEffect(() => {
+    const before = drawn.current
+    drawn.current = layout
+    const was = before.folders.find((f) => f.foldable && f.open)
+    const now = layout.folders.find((f) => f.foldable && f.open)
     const box = svg.current?.getBoundingClientRect()
-    if (!folder || !box?.width) return fit()
-    const k = Math.min(
-      Math.max(
-        Math.min(
-          (box.width - 32) / folder.width,
-          (box.height - 112) / folder.height,
-        ),
-        0.95,
-      ),
-      1.3,
-    )
-    show({
-      k,
-      x: Math.max((box.width - folder.width * k) / 2, 16) - folder.x * k,
-      y: 60 - folder.y * k,
-    })
-  }, [opened, fit, show])
+    if (was?.id === now?.id || !box?.width) return
+    if (!was) beforeOpen.current = view.current
+
+    const id = (now ?? was)!.id
+    const from = before.folders.find((f) => f.id === id)
+    const to = layout.folders.find((f) => f.id === id)
+    if (from && to) show(keepInPlace(view.current, from, to))
+    const next = now
+      ? revealFolder(view.current, now, box)
+      : (beforeOpen.current ?? whole())
+    if (next) glide(next)
+  }, [layout, show, glide, whole])
 
   const zoom = useCallback(
     (factor: number, at?: { x: number; y: number }) => {
@@ -148,20 +176,32 @@ export function MapView(props: Props) {
   }, [show, zoom])
 
   // 파일 목록이나 코드에서 고른 건물이 화면 밖이면 가운데로 데려온다.
-  const home = selected ? layout.homes.get(homeOf(selected)) : undefined
+  // 고른 것이 바뀔 때만 움직인다. 폴더를 접고 펼칠 때도 움직이면 보던 곳을 잃는다.
   useEffect(() => {
+    const home = selected && drawn.current.homes.get(homeOf(selected))
     const box = svg.current?.getBoundingClientRect()
     if (!home || !box?.width) return
     const { x, y, k } = view.current
-    const cx = (home.x + home.width / 2) * k + x
-    const cy = (home.y + home.height / 2) * k + y
-    if (cx > 40 && cy > 40 && cx < box.width - 40 && cy < box.height - 40)
+    const left = home.x * k + x
+    const top = home.y * k + y
+    const [width, height] = [home.width * k, home.height * k]
+    if (
+      left + width > 40 &&
+      top + height > EDGE &&
+      left < box.width - 40 &&
+      top < box.height - EDGE
+    )
       return
-    show({ k, x: x + box.width / 2 - cx, y: y + box.height / 2 - cy })
-  }, [home, show])
+    glide({
+      k,
+      x: x + (box.width - width) / 2 - left,
+      y: y + (box.height - height) / 2 - top,
+    })
+  }, [selected, glide])
 
   function onPointerDown(event: PointerEvent<SVGSVGElement>) {
     if (event.button !== 0) return
+    cancelAnimationFrame(gliding.current)
     const from = { x: event.clientX, y: event.clientY, view: view.current }
     moved.current = false
     const onMove = (e: globalThis.PointerEvent) => {
@@ -204,6 +244,9 @@ export function MapView(props: Props) {
     [onOpenFolder],
   )
 
+  const core = selected ?? props.target
+  const chosen = (core && layout.homes.get(homeOf(core))?.id) || null
+
   const buildings = useMemo(
     () => [...layout.buildings.values()].sort((a, b) => a.y - b.y),
     [layout],
@@ -217,6 +260,11 @@ export function MapView(props: Props) {
         aria-label="코드 지도. 왼쪽 파일 목록에서 같은 파일을 키보드로 고를 수 있습니다."
         className={`map size-full ${levels.size ? 'dark-out' : ''}`}
         onPointerDown={onPointerDown}
+        onPointerOver={(event) => {
+          const at = (event.target as Element).closest('[data-home]')
+          setHovered(at?.getAttribute('data-home') ?? null)
+        }}
+        onPointerLeave={() => setHovered(null)}
       >
         <defs>
           <radialGradient id="halo">
@@ -228,20 +276,19 @@ export function MapView(props: Props) {
           <Ground layout={layout} />
           {layout.folders.map(
             (folder) =>
-              folder.open && (
+              folder.area && (
                 <OpenFolder
                   key={folder.id}
                   folder={folder}
-                  onClose={layout.foldable ? openFolder : undefined}
+                  area={folder.area}
+                  onClose={openFolder}
                 />
               ),
           )}
-          {/* 선은 카드와 건물 뒤로 지나가 이름을 가리지 않는다. */}
-          <Links layout={layout} links={links} style={props.linkStyle} />
           {layout.folders.map((folder) => {
-            if (folder.open) return null
+            if (!folder.foldable) return null
             const has = (id: string | null) =>
-              id !== null && folder.files.includes(homeOf(id))
+              id !== null && !folder.open && folder.files.includes(homeOf(id))
             return (
               <FolderCard
                 key={folder.id}
@@ -266,13 +313,21 @@ export function MapView(props: Props) {
                   ? 'picked'
                   : props.target && homeOf(props.target) === building.id
                     ? 'target'
-                    : home?.id === building.id
+                    : selected && homeOf(selected) === building.id
                       ? 'selected'
                       : ''
               }
               onPick={pick}
             />
           ))}
+          {/* 어디서 어디로 가는지 보이도록 카드와 건물 위에 그린다. */}
+          <Links
+            layout={layout}
+            links={links}
+            style={props.linkStyle}
+            hovered={hovered}
+            selected={chosen}
+          />
         </g>
       </svg>
       <div className="absolute right-3 bottom-3 flex gap-1">
@@ -296,8 +351,11 @@ export function MapView(props: Props) {
           type="button"
           className="button"
           onClick={() => {
+            // 접은 뒤의 전체 크기는 접고 나서야 알 수 있다.
+            beforeOpen.current = null
             onOpenFolder(null)
-            fit()
+            const next = whole()
+            if (next) glide(next)
           }}
         >
           전체 보기
@@ -354,7 +412,7 @@ type FolderCardProps = {
   lit: Map<string, number>
   picked: Set<string>
   state: '' | 'selected' | 'target'
-  onOpen: (id: string) => void
+  onOpen: (id: string | null) => void
 }
 
 /** 접힌 폴더. 안에 있는 파일에 불이 켜지면 몇 개인지 알려준다. */
@@ -369,11 +427,12 @@ const FolderCard = memo(function FolderCard(props: FolderCardProps) {
   return (
     <g
       transform={`translate(${folder.x} ${folder.y})`}
-      className={`building folder ${level === undefined ? '' : 'lit'} ${chosen ? 'picked' : state}`}
+      data-home={folder.open ? undefined : folder.id}
+      className={`building folder ${folder.open ? 'open' : ''} ${level === undefined ? '' : 'lit'} ${chosen ? 'picked' : state}`}
       style={{ '--hue': hue(folder.floor), '--level': level } as CSSProperties}
-      onClick={() => onOpen(folder.id)}
+      onClick={() => onOpen(folder.open ? null : folder.id)}
     >
-      <title>{`${name}: 누르면 펼칩니다`}</title>
+      <title>{`${name}: 누르면 ${folder.open ? '접습니다' : '펼칩니다'}`}</title>
       <path
         className="roof"
         d={`M0,0l${DEPTH},${-DEPTH}h${width}l${-DEPTH},${DEPTH}z`}
@@ -388,7 +447,7 @@ const FolderCard = memo(function FolderCard(props: FolderCardProps) {
       </text>
       <text className="plain" x="10" y="35" fontSize="12.5">
         {unit}
-        {files.length.toLocaleString()}개
+        {files.length.toLocaleString()}개{folder.open && ' · 펼침'}
       </text>
       {(chosen > 0 || levels.length > 0) && (
         <text
@@ -409,24 +468,39 @@ const FolderCard = memo(function FolderCard(props: FolderCardProps) {
   )
 })
 
-type OpenFolderProps = { folder: Folder; onClose?: (id: null) => void }
+type OpenFolderProps = {
+  folder: Folder
+  area: Box
+  onClose: (id: null) => void
+}
 
 const OpenFolder = memo(function OpenFolder(props: OpenFolderProps) {
-  const { folder, onClose } = props
+  const { folder, area, onClose } = props
+  const { foldable } = folder
   return (
-    <g transform={`translate(${folder.x} ${folder.y})`}>
-      <rect width={folder.width} height={folder.height} rx="4" fill="#212c36" />
+    <g className="open-folder">
+      {foldable && (
+        // 어느 카드에서 펼쳐졌는지 카드와 이어서 보여준다.
+        <rect
+          x={folder.x}
+          y={folder.y}
+          width={folder.width}
+          height={area.y - folder.y + 4}
+        />
+      )}
+      <rect {...area} rx="4" />
       <g
-        className={onClose && 'building'}
-        onClick={onClose && (() => onClose(null))}
+        transform={`translate(${area.x} ${area.y})`}
+        className={foldable ? 'building' : undefined}
+        onClick={foldable ? () => onClose(null) : undefined}
       >
-        <rect width={folder.width} height={OPEN_TITLE} fill="transparent" />
+        <rect width={area.width} height={OPEN_TITLE} fillOpacity="0" />
         <text className="folder-name" x="12" y="20" fontSize="14.5">
-          {onClose ? '▾ ' : ''}
+          {foldable ? '▾ ' : ''}
           {folderName(folder)}
           <tspan className="plain" dx="10" fontSize="12.5">
             {folder.files.length.toLocaleString()}개
-            {onClose ? ' · 눌러서 접기' : ''}
+            {foldable ? ' · 눌러서 접기' : ''}
           </tspan>
         </text>
       </g>
@@ -471,6 +545,7 @@ const BuildingShape = memo(function BuildingShape(props: BuildingProps) {
 
   return (
     <g
+      data-home={id}
       transform={`translate(${building.x} ${building.y})`}
       className={`building ${level === undefined ? '' : 'lit'} ${state}`}
       style={
@@ -588,44 +663,3 @@ function Window({ cell, level, mark }: WindowProps) {
     </g>
   )
 }
-
-const MAX_LINKS = 400
-const MAX_LINK_WIDTH = 5
-
-type LinksProps = { layout: MapLayout; links: Edge[]; style: 'lit' | 'quiet' }
-
-/** 같은 두 자리(건물·폴더) 사이의 연결은 하나로 합치고, 많을수록 굵게 그린다. 추정한 연결뿐이면 점선이다. */
-const Links = memo(function Links({ layout, links, style }: LinksProps) {
-  const pairs = new Map<string, { edge: Edge; count: number }>()
-  for (const edge of links) {
-    const from = layout.homes.get(homeOf(edge.from))?.id
-    const to = layout.homes.get(homeOf(edge.to))?.id
-    if (!from || !to || from === to) continue
-    const key = `${from} ${to}`
-    const known = pairs.get(key)
-    pairs.set(key, {
-      edge: known?.edge.confidence === 'exact' ? known.edge : edge,
-      count: (known?.count ?? 0) + 1,
-    })
-  }
-  const shown = [...pairs].sort((a, b) => b[1].count - a[1].count)
-  return shown.slice(0, MAX_LINKS).map(([key, { edge, count }]) => {
-    const a = layout.homes.get(homeOf(edge.from))
-    const b = layout.homes.get(homeOf(edge.to))
-    if (!a || !b) return null
-    const ax = a.x + a.width / 2
-    const ay = a.y + a.height / 2
-    const bx = b.x + b.width / 2
-    const by = b.y + b.height / 2
-    const bend = Math.min(Math.hypot(bx - ax, by - ay) * 0.25, 90)
-    return (
-      <path
-        key={key}
-        className={`link ${style === 'quiet' ? 'quiet' : ''} ${edge.confidence}`}
-        strokeOpacity={pairs.size > 60 ? 0.35 : 1}
-        strokeWidth={Math.min(1.3 + Math.log2(count) * 0.5, MAX_LINK_WIDTH)}
-        d={`M${ax},${ay}Q${(ax + bx) / 2 + bend},${(ay + by) / 2 - bend} ${bx},${by}`}
-      />
-    )
-  })
-})
